@@ -12,12 +12,11 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
   window.__cpaDeviceOSUIInstalled = true;
 
   var STORAGE_KEY = 'cpa_anthropic_oauth_device_os';
+  var DEFAULT_DEVICE_OS = 'MacOS';
   var OPTIONS = [
-    { value: '', label: 'Auto (不绑定)', hint: '默认保存为 claude-<hash>-<email>.json（同账号重登会覆盖旧文件）' },
-    { value: 'MacOS', label: 'MacOS', hint: '保存为 claude-macos-<hash>-<email>.json，仅路由 Mac 客户端（与 Windows 共存且共享配额冷却）' },
-    { value: 'Windows', label: 'Windows', hint: '保存为 claude-windows-<hash>-<email>.json，仅路由 Windows 客户端（与 Mac 共存且共享配额冷却）' },
-    { value: 'Linux', label: 'Linux', hint: '保存为 claude-linux-<hash>-<email>.json，仅路由 Linux 客户端' },
-    { value: 'MacOS,default', label: 'MacOS + 兜底', hint: '保存为 claude-macos-<hash>-<email>.json，路由 Mac 及无 OS 头兜底请求' }
+    { value: 'MacOS', label: 'MacOS', hint: '保存为 claude-macos-<hash>-<email>.json，仅路由 MacOS 客户端（与其他同账号设备凭证共存且共享配额冷却）' },
+    { value: 'Windows', label: 'Windows', hint: '保存为 claude-windows-<hash>-<email>.json，仅路由 Windows 客户端（与其他同账号设备凭证共存且共享配额冷却）' },
+    { value: 'Linux', label: 'Linux', hint: '保存为 claude-linux-<hash>-<email>.json，仅路由 Linux 客户端（与其他同账号设备凭证共存且共享配额冷却）' }
   ];
 
   var authFileDeviceMap = Object.create(null);
@@ -26,17 +25,23 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
   var lastSyncedState = '';
   var lastSyncedDeviceOS = null;
 
+  function normalizeSelectedDeviceOS(val) {
+    for (var i = 0; i < OPTIONS.length; i++) {
+      if (OPTIONS[i].value === val) return val;
+    }
+    return DEFAULT_DEVICE_OS;
+  }
+
   function getSelectedDeviceOS() {
     try {
-      var v = localStorage.getItem(STORAGE_KEY);
-      return typeof v === 'string' ? v : '';
+      return normalizeSelectedDeviceOS(localStorage.getItem(STORAGE_KEY));
     } catch (_) {
-      return '';
+      return DEFAULT_DEVICE_OS;
     }
   }
 
   function setSelectedDeviceOS(val) {
-    val = val || '';
+    val = normalizeSelectedDeviceOS(val);
     try {
       localStorage.setItem(STORAGE_KEY, val);
     } catch (_) {}
@@ -99,7 +104,7 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
       if (resp.ok) {
         lastSyncedState = st;
         lastSyncedDeviceOS = val;
-        setPickerStatus(val ? ('✓ 当前会话已绑定: ' + val) : '✓ 当前会话已设为不绑定', false);
+        setPickerStatus('✓ 当前会话已绑定: ' + val, false);
       } else {
         setPickerStatus('会话同步失败 (' + resp.status + ')', true);
       }
