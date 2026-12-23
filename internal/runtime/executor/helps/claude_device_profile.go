@@ -237,13 +237,13 @@ func shouldUpgradeClaudeDeviceProfile(candidate, current ClaudeDeviceProfile) bo
 	return candidate.version.Compare(current.version) > 0
 }
 
-// plausibleClaudeCLIVersion treats the baseline as a floor within the same
-// major release line. Claude Code auto-updates in the background (including
-// minor bumps such as 2.1.x -> 2.2.x); allow newer minor/patch versions in the
-// same major line to preserve native passthrough and platform headers.
+// plausibleClaudeCLIVersion treats the baseline as a floor for patch releases.
+// Claude Code auto-updates in the background; allow newer patch versions in the
+// same major/minor line to preserve native passthrough and prompt caching.
 func plausibleClaudeCLIVersion(candidate, baseline claudeCLIVersion) bool {
 	return candidate.major == baseline.major &&
-		candidate.Compare(baseline) >= 0
+		candidate.minor == baseline.minor &&
+		candidate.patch >= baseline.patch
 }
 
 func parseClaudeSemver(raw string) (claudeCLIVersion, bool) {
@@ -767,40 +767,10 @@ func ApplyClaudeLegacyDeviceHeaders(r *http.Request, ginHeaders http.Header, cfg
 	}
 
 	// Unconfirmed clients must not leak a copied or third-party software profile
-	// into the upstream Claude Code SDK fingerprint, but valid caller OS/Arch
-	// hints (e.g. Windows/x64) are preserved so platform-pinned credentials do
-	// not get silently rewritten to MacOS/arm64.
+	// into the upstream Claude Code SDK fingerprint.
 	r.Header.Set("X-Stainless-Runtime-Version", profile.RuntimeVersion)
 	r.Header.Set("X-Stainless-Package-Version", profile.PackageVersion)
-	r.Header.Set("X-Stainless-Os", fallbackValidStainlessOS(ginHeaders, profile.OS))
-	r.Header.Set("X-Stainless-Arch", fallbackValidStainlessArch(ginHeaders, profile.Arch))
+	r.Header.Set("X-Stainless-Os", profile.OS)
+	r.Header.Set("X-Stainless-Arch", profile.Arch)
 	r.Header.Set("User-Agent", profile.UserAgent)
-}
-
-func fallbackValidStainlessOS(incoming http.Header, fallback string) string {
-	switch strings.ToLower(strings.TrimSpace(HeaderValueCaseInsensitive(incoming, "X-Stainless-Os"))) {
-	case "macos":
-		return "MacOS"
-	case "windows":
-		return "Windows"
-	case "linux":
-		return "Linux"
-	default:
-		return fallback
-	}
-}
-
-func fallbackValidStainlessArch(incoming http.Header, fallback string) string {
-	switch strings.ToLower(strings.TrimSpace(HeaderValueCaseInsensitive(incoming, "X-Stainless-Arch"))) {
-	case "arm64":
-		return "arm64"
-	case "x64":
-		return "x64"
-	case "x86":
-		return "x86"
-	case "arm":
-		return "arm"
-	default:
-		return fallback
-	}
 }
