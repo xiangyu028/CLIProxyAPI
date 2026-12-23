@@ -432,12 +432,19 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
 
 // injectManagementDeviceOSUI appends the native Device OS selector enhancement
 // into management.html right before </body> (idempotent if already present).
+// NOTE: Do NOT index into bytes.ToLower(html) — UTF-8 case folding changes byte
+// lengths for certain multi-byte code points (e.g. U+0130, U+212A), which would
+// shift the byte offset into an earlier tag such as <style>.
 func injectManagementDeviceOSUI(html []byte) []byte {
 	if bytes.Contains(html, []byte(managementDeviceOSMarker)) {
 		return html
 	}
 	script := []byte(managementDeviceOSInjectedScript)
-	if idx := bytes.LastIndex(bytes.ToLower(html), []byte("</body>")); idx >= 0 {
+	idx := bytes.LastIndex(html, []byte("</body>"))
+	if idx < 0 {
+		idx = bytes.LastIndex(html, []byte("</BODY>"))
+	}
+	if idx >= 0 {
 		out := make([]byte, 0, len(html)+len(script)+1)
 		out = append(out, html[:idx]...)
 		out = append(out, '\n')

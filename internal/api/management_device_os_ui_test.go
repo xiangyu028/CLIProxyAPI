@@ -7,16 +7,19 @@ import (
 )
 
 func TestInjectManagementDeviceOSUI(t *testing.T) {
-	raw := []byte("<!doctype html><html><body><div id=\"root\"></div></body></html>")
+	// Include UTF-8 chars whose bytes.ToLower byte length differs (U+0130 İ, U+212A K)
+	raw := []byte("<!doctype html><html><head><style>/* İİİKKK */ body{color:#000}</style></head><body><div id=\"root\"></div></body></html>")
 	injected := injectManagementDeviceOSUI(raw)
 	s := string(injected)
 	if !strings.Contains(s, managementDeviceOSMarker) {
 		t.Fatalf("expected injected script marker")
 	}
+	styleEnd := strings.Index(s, "</style>")
+	bodyStart := strings.Index(s, "<body>")
 	scriptIdx := strings.Index(s, managementDeviceOSMarker)
-	bodyIdx := strings.LastIndex(s, "</body>")
-	if scriptIdx < 0 || bodyIdx < 0 || scriptIdx > bodyIdx {
-		t.Fatalf("script must be injected before </body>: scriptIdx=%d bodyIdx=%d", scriptIdx, bodyIdx)
+	bodyEnd := strings.LastIndex(s, "</body>")
+	if !(styleEnd < bodyStart && bodyStart < scriptIdx && scriptIdx < bodyEnd) {
+		t.Fatalf("script must be inside <body> before </body>: styleEnd=%d bodyStart=%d scriptIdx=%d bodyEnd=%d", styleEnd, bodyStart, scriptIdx, bodyEnd)
 	}
 
 	// Idempotent on second call
