@@ -32,6 +32,18 @@ func TestStartOAuthV8AnthropicDeviceOS(t *testing.T) {
 		t.Fatalf("expected device_os=Windows in response, got %+v", resp1)
 	}
 	if state, _ := resp1["state"].(string); state != "" {
+		// Verify live PATCH UpdateOAuthSessionDeviceOS switches pending session to MacOS
+		wPatch := httptest.NewRecorder()
+		cPatch, _ := gin.CreateTestContext(wPatch)
+		cPatch.Request = httptest.NewRequest(http.MethodPatch, "/v8/management/oauth/session-device-os", bytes.NewBufferString(`{"state":"`+state+`","device_os":"macos"}`))
+		cPatch.Request.Header.Set("Content-Type", "application/json")
+		h.UpdateOAuthSessionDeviceOS(cPatch)
+		if wPatch.Code != http.StatusOK {
+			t.Fatalf("PATCH session-device-os status=%d body=%s", wPatch.Code, wPatch.Body.String())
+		}
+		if got := GetOAuthSessionDeviceOS(state); got != "MacOS" {
+			t.Fatalf("GetOAuthSessionDeviceOS(%q) = %q, want MacOS", state, got)
+		}
 		CancelOAuthSession(state)
 	}
 

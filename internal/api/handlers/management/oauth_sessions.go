@@ -55,6 +55,7 @@ type oauthSession struct {
 	Status          string
 	Source          string
 	ProxyURL        string
+	DeviceOS        string
 	Metadata        map[string]any
 	SIWC            *siwcBindSession
 	Target          *oauthRecoveryTarget

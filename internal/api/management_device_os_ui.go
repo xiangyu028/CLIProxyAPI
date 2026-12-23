@@ -13,14 +13,18 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
 
   var STORAGE_KEY = 'cpa_anthropic_oauth_device_os';
   var OPTIONS = [
-    { value: '', label: '不绑定 (Auto)', hint: '默认命名 claude-<hash>-<email>.json（同账号再次登录会覆盖旧文件）' },
+    { value: '', label: 'Auto (不绑定)', hint: '默认保存为 claude-<hash>-<email>.json（同账号重登会覆盖旧文件）' },
     { value: 'MacOS', label: 'MacOS', hint: '保存为 claude-macos-<hash>-<email>.json，仅路由 Mac 客户端（与 Windows 共存且共享配额冷却）' },
     { value: 'Windows', label: 'Windows', hint: '保存为 claude-windows-<hash>-<email>.json，仅路由 Windows 客户端（与 Mac 共存且共享配额冷却）' },
     { value: 'Linux', label: 'Linux', hint: '保存为 claude-linux-<hash>-<email>.json，仅路由 Linux 客户端' },
-    { value: 'MacOS,default', label: 'MacOS + 兜底', hint: '保存为 claude-macos-<hash>-<email>.json，路由 Mac 客户端及无 X-Stainless-OS 兜底请求' }
+    { value: 'MacOS,default', label: 'MacOS + 兜底', hint: '保存为 claude-macos-<hash>-<email>.json，路由 Mac 及无 OS 头兜底请求' }
   ];
 
   var authFileDeviceMap = Object.create(null);
+  var lastAuthHeader = '';
+  var activeAnthropicState = '';
+  var lastSyncedState = '';
+  var lastSyncedDeviceOS = null;
 
   function getSelectedDeviceOS() {
     try {
@@ -32,10 +36,12 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
   }
 
   function setSelectedDeviceOS(val) {
+    val = val || '';
     try {
-      localStorage.setItem(STORAGE_KEY, val || '');
+      localStorage.setItem(STORAGE_KEY, val);
     } catch (_) {}
     document.querySelectorAll('[data-cpa-device-os-picker="1"]').forEach(syncPickerUI);
+    syncActiveSessionDeviceOS(val);
   }
 
   function optionFor(val) {
@@ -43,6 +49,63 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
       if (OPTIONS[i].value === val) return OPTIONS[i];
     }
     return OPTIONS[0];
+  }
+
+  function extractStateFromModal(modal) {
+    if (!modal) return '';
+    try {
+      var nodes = modal.querySelectorAll('[title*="state="], a[href*="state="]');
+      for (var i = 0; i < nodes.length; i++) {
+        var raw = nodes[i].getAttribute('title') || nodes[i].getAttribute('href') || '';
+        if (raw.indexOf('claude.ai/oauth/authorize') === -1) continue;
+        var u = new URL(raw);
+        var st = u.searchParams.get('state');
+        if (st) return st;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function currentModalState() {
+    var pickers = document.querySelectorAll('[data-cpa-device-os-picker="1"]');
+    for (var i = 0; i < pickers.length; i++) {
+      var st = extractStateFromModal(pickers[i].parentElement);
+      if (st) return st;
+    }
+    return activeAnthropicState;
+  }
+
+  function setPickerStatus(text, isErr) {
+    document.querySelectorAll('[data-cpa-device-os-picker="1"] .cpa-dos-status').forEach(function (el) {
+      el.textContent = text || '';
+      el.style.color = isErr ? '#dc2626' : '#16a34a';
+    });
+  }
+
+  function syncActiveSessionDeviceOS(val) {
+    var st = currentModalState();
+    if (!st || !lastAuthHeader) return;
+    if (st === lastSyncedState && val === lastSyncedDeviceOS) return;
+    var reqBody = JSON.stringify({ state: st, device_os: val });
+    setPickerStatus('同步中…', false);
+    origFetch.call(window, '/v8/management/oauth/session-device-os', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': lastAuthHeader
+      },
+      body: reqBody
+    }).then(function (resp) {
+      if (resp.ok) {
+        lastSyncedState = st;
+        lastSyncedDeviceOS = val;
+        setPickerStatus(val ? ('✓ 当前会话已绑定: ' + val) : '✓ 当前会话已设为不绑定', false);
+      } else {
+        setPickerStatus('会话同步失败 (' + resp.status + ')', true);
+      }
+    }).catch(function () {
+      setPickerStatus('会话同步失败', true);
+    });
   }
 
   function isAnthropicAuthURLPath(urlStr) {
@@ -101,33 +164,48 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
     return body;
   }
 
-  function ingestAuthFilesResponse(urlStr, text) {
+  function ingestResponseText(urlStr, text) {
     if (!urlStr || !text) return;
     try {
       var u = new URL(urlStr, window.location.origin);
-      if (!(u.pathname || '').endsWith('/auth-files')) return;
-      var parsed = JSON.parse(text);
-      var files = Array.isArray(parsed && parsed.files) ? parsed.files : [];
-      var changed = false;
-      for (var i = 0; i < files.length; i++) {
-        var f = files[i];
-        if (!f || !f.name) continue;
-        var dos = f.device_os || '';
-        if (!dos && /^claude-(macos|windows|linux)-/i.test(f.name)) {
-          var m = f.name.match(/^claude-(macos|windows|linux)-/i);
-          if (m) dos = m[1].toLowerCase() === 'macos' ? 'MacOS' : (m[1].toLowerCase() === 'windows' ? 'Windows' : 'Linux');
+      var p = u.pathname || '';
+      if (isAnthropicAuthURLPath(urlStr) || p.endsWith('/oauth/auth-url')) {
+        var authResp = JSON.parse(text);
+        if (authResp && authResp.state && typeof authResp.url === 'string' && authResp.url.indexOf('claude.ai/oauth/authorize') !== -1) {
+          activeAnthropicState = authResp.state;
+          lastSyncedState = authResp.state;
+          lastSyncedDeviceOS = authResp.device_os || '';
+          scheduleMount();
         }
-        if (dos && authFileDeviceMap[f.name] !== dos) {
-          authFileDeviceMap[f.name] = dos;
-          changed = true;
-        }
+        return;
       }
-      if (changed) scheduleMount();
+      if (p.endsWith('/auth-files') || p.endsWith('/credentials')) {
+        var parsed = JSON.parse(text);
+        var files = Array.isArray(parsed && parsed.files) ? parsed.files : (Array.isArray(parsed && parsed.credentials) ? parsed.credentials : []);
+        var changed = false;
+        for (var i = 0; i < files.length; i++) {
+          var f = files[i];
+          if (!f || !f.name) continue;
+          var dos = f.device_os || '';
+          if (!dos && /^claude-(macos|windows|linux)-/i.test(f.name)) {
+            var m = f.name.match(/^claude-(macos|windows|linux)-/i);
+            if (m) dos = m[1].toLowerCase() === 'macos' ? 'MacOS' : (m[1].toLowerCase() === 'windows' ? 'Windows' : 'Linux');
+          }
+          if (dos && authFileDeviceMap[f.name] !== dos) {
+            authFileDeviceMap[f.name] = dos;
+            changed = true;
+          }
+        }
+        if (changed) scheduleMount();
+      }
     } catch (_) {}
   }
 
+  var origFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+
   // Patch XMLHttpRequest (used by axios in management.html)
   var origOpen = XMLHttpRequest.prototype.open;
+  var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
   var origSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (method, url) {
     this.__cpaMethod = String(method || 'GET').toUpperCase();
@@ -140,27 +218,38 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
     args[1] = targetURL;
     return origOpen.apply(this, args);
   };
+  XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
+    if (String(name || '').toLowerCase() === 'authorization' && value) {
+      lastAuthHeader = String(value);
+    }
+    return origSetHeader.apply(this, arguments);
+  };
   XMLHttpRequest.prototype.send = function (body) {
     var xhr = this;
     if (xhr.__cpaMethod === 'POST' && typeof body === 'string') {
       body = maybeInjectDeviceOSIntoPostBody(xhr.__cpaURL, body);
     }
-    if (xhr.__cpaURL && xhr.__cpaURL.indexOf('/auth-files') !== -1) {
+    if (xhr.__cpaURL && (xhr.__cpaURL.indexOf('/oauth/auth-url') !== -1 || xhr.__cpaURL.indexOf('/anthropic-auth-url') !== -1 || xhr.__cpaURL.indexOf('/auth-files') !== -1 || xhr.__cpaURL.indexOf('/credentials') !== -1)) {
       xhr.addEventListener('load', function () {
         if (xhr.status >= 200 && xhr.status < 300 && typeof xhr.responseText === 'string') {
-          ingestAuthFilesResponse(xhr.__cpaURL, xhr.responseText);
+          ingestResponseText(xhr.__cpaURL, xhr.responseText);
         }
       });
     }
     return origSend.call(this, body);
   };
 
-  // Patch fetch as well for completeness
-  if (typeof window.fetch === 'function') {
-    var origFetch = window.fetch;
+  if (origFetch) {
     window.fetch = function (input, init) {
       var reqURL = typeof input === 'string' ? input : (input && input.url ? input.url : '');
       var method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (init && init.headers) {
+        try {
+          var hdrs = new Headers(init.headers);
+          var authHdr = hdrs.get('authorization');
+          if (authHdr) lastAuthHeader = authHdr;
+        } catch (_) {}
+      }
       var nextInput = input;
       var nextInit = init;
       if (method === 'GET' && isAnthropicAuthURLPath(reqURL) && typeof input === 'string') {
@@ -171,12 +260,12 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
           nextInit = Object.assign({}, nextInit, { body: newBody });
         }
       }
-      var p = origFetch.call(this, nextInput, nextInit);
-      if (reqURL && reqURL.indexOf('/auth-files') !== -1) {
+      var p = origFetch(nextInput, nextInit);
+      if (reqURL && (reqURL.indexOf('/oauth/auth-url') !== -1 || reqURL.indexOf('/anthropic-auth-url') !== -1 || reqURL.indexOf('/auth-files') !== -1 || reqURL.indexOf('/credentials') !== -1)) {
         p.then(function (resp) {
           try {
             if (resp && resp.ok) {
-              resp.clone().text().then(function (txt) { ingestAuthFilesResponse(reqURL, txt); }).catch(function () {});
+              resp.clone().text().then(function (txt) { ingestResponseText(reqURL, txt); }).catch(function () {});
             }
           } catch (_) {}
         }).catch(function () {});
@@ -190,13 +279,15 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
     var style = document.createElement('style');
     style.id = 'cpa-device-os-style';
     style.textContent = [
-      '.cpa-dos-box{margin:10px 0 12px;padding:10px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.25);background:rgba(128,128,128,.06);font-size:12px;line-height:1.45;}',
-      '.cpa-dos-title{font-weight:600;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;}',
+      '.cpa-dos-box{margin:0 0 16px;padding:12px 14px;border-radius:12px;border:1px solid rgba(128,128,128,.22);background:rgba(128,128,128,.05);font-size:12px;line-height:1.45;}',
+      '.cpa-dos-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;}',
+      '.cpa-dos-title{font-weight:600;font-size:13px;}',
+      '.cpa-dos-status{font-size:11px;font-weight:500;}',
       '.cpa-dos-pills{display:flex;flex-wrap:wrap;gap:6px;}',
-      '.cpa-dos-pill{appearance:none;border:1px solid rgba(128,128,128,.32);background:transparent;color:inherit;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:500;cursor:pointer;transition:all .15s ease;}',
+      '.cpa-dos-pill{appearance:none;border:1px solid rgba(128,128,128,.3);background:transparent;color:inherit;border-radius:999px;padding:4px 11px;font-size:12px;font-weight:500;cursor:pointer;transition:all .15s ease;}',
       '.cpa-dos-pill:hover{border-color:#d97706;}',
       '.cpa-dos-pill[aria-pressed="true"]{background:#d97706;border-color:#d97706;color:#fff;}',
-      '.cpa-dos-hint{margin-top:7px;opacity:.78;font-size:11px;word-break:break-word;}',
+      '.cpa-dos-hint{margin-top:8px;opacity:.75;font-size:11px;word-break:break-word;}',
       '.cpa-dos-badge{display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(217,119,6,.16);color:#d97706;border:1px solid rgba(217,119,6,.35);vertical-align:middle;}'
     ].join('');
     document.head.appendChild(style);
@@ -217,10 +308,16 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
     box.className = 'cpa-dos-box';
     box.setAttribute('data-cpa-device-os-picker', '1');
 
-    var title = document.createElement('div');
+    var head = document.createElement('div');
+    head.className = 'cpa-dos-head';
+    var title = document.createElement('span');
     title.className = 'cpa-dos-title';
-    title.textContent = '绑定客户端设备 (Device OS)';
-    box.appendChild(title);
+    title.textContent = 'Device OS 绑定';
+    var status = document.createElement('span');
+    status.className = 'cpa-dos-status';
+    head.appendChild(title);
+    head.appendChild(status);
+    box.appendChild(head);
 
     var pills = document.createElement('div');
     pills.className = 'cpa-dos-pills';
@@ -247,24 +344,38 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
     return box;
   }
 
-  function isAnthropicLoginButton(el) {
-    if (!el || el.tagName !== 'BUTTON') return false;
-    var txt = (el.textContent || '').trim();
-    if (!/anthropic/i.test(txt)) return false;
-    return /(登录|登入|login)/i.test(txt);
-  }
-
-  function mountDeviceOSPicker() {
-    var buttons = document.querySelectorAll('button');
-    for (var i = 0; i < buttons.length; i++) {
-      var btn = buttons[i];
-      if (!isAnthropicLoginButton(btn)) continue;
-      var container = btn.closest('section, article, [class*="card" i], [class*="Card" i]') || btn.parentElement;
-      if (!container) continue;
-      if (container.querySelector('[data-cpa-device-os-picker="1"]')) continue;
-      var picker = buildPickerElement();
-      var anchor = btn.parentElement && container.contains(btn.parentElement) && btn.parentElement !== container ? btn.parentElement : btn;
-      anchor.parentNode.insertBefore(picker, anchor);
+  function mountInAnthropicModal() {
+    // Locate the Anthropic OAuth modal by finding the exact "Anthropic OAuth" heading
+    var candidates = document.querySelectorAll('h1, h2, h3, h4, div, span');
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.childElementCount > 0) continue;
+      if ((el.textContent || '').trim() !== 'Anthropic OAuth') continue;
+      // Walk up until we find the modal container that holds the <ol> steps list
+      var container = el.parentElement;
+      var ol = null;
+      for (var depth = 0; container && depth < 8; depth++, container = container.parentElement) {
+        ol = container.querySelector('ol');
+        if (ol) break;
+      }
+      if (!container || !ol || !ol.parentNode) continue;
+      if (!container.querySelector('[data-cpa-device-os-picker="1"]')) {
+        var picker = buildPickerElement();
+        ol.parentNode.insertBefore(picker, ol);
+      }
+      // If modal already has a live OAuth state, ensure backend session matches selected device
+      var st = extractStateFromModal(container) || activeAnthropicState;
+      var sel = getSelectedDeviceOS();
+      if (st && st !== lastSyncedState) {
+        if (sel) {
+          syncActiveSessionDeviceOS(sel);
+        } else {
+          lastSyncedState = st;
+          lastSyncedDeviceOS = '';
+        }
+      } else if (st && sel) {
+        setPickerStatus('✓ 当前会话已绑定: ' + sel, false);
+      }
     }
   }
 
@@ -295,7 +406,7 @@ const managementDeviceOSInjectedScript = `<script data-cpa-device-os-ui="1">
     scheduled = true;
     window.requestAnimationFrame(function () {
       scheduled = false;
-      mountDeviceOSPicker();
+      mountInAnthropicModal();
       mountAuthFileBadges();
     });
   }

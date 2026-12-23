@@ -171,6 +171,9 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	}
 
 	RegisterOAuthSessionWithProxy(state, "anthropic", sessionProxyURL)
+	if deviceOS != "" {
+		SetOAuthSessionDeviceOS(state, deviceOS)
+	}
 	respPayload := gin.H{"status": "ok", "url": authURL, "state": state}
 	if deviceOS != "" {
 		respPayload[coreauth.AttributeDeviceOS] = deviceOS
@@ -280,10 +283,14 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		if len(tokenStorage.DeviceIDs) > 0 {
 			metadata[claude.ClaudeDeviceIDsMetadataKey] = append([]string(nil), tokenStorage.DeviceIDs...)
 		}
-		if deviceOS != "" {
-			metadata[coreauth.AttributeDeviceOS] = deviceOS
+		effectiveDeviceOS := GetOAuthSessionDeviceOS(state)
+		if effectiveDeviceOS == "" {
+			effectiveDeviceOS = deviceOS
 		}
-		fileName := claude.CredentialFileNameForDeviceOS(tokenStorage.Email, tokenStorage.OrganizationUUID, tokenStorage.AccountUUID, deviceOS)
+		if effectiveDeviceOS != "" {
+			metadata[coreauth.AttributeDeviceOS] = effectiveDeviceOS
+		}
+		fileName := claude.CredentialFileNameForDeviceOS(tokenStorage.Email, tokenStorage.OrganizationUUID, tokenStorage.AccountUUID, effectiveDeviceOS)
 		record := &coreauth.Auth{
 			ID:       fileName,
 			Provider: "claude",

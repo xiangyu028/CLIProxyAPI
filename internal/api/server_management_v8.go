@@ -71,6 +71,8 @@ func (s *Server) registerManagementV8Routes() {
 	v8.GET("/oauth/siwc/status", s.mgmt.GetSIWCStatus)
 	v8.GET("/credentials/siwc/status", s.mgmt.GetSIWCStatus)
 	v8.GET("/oauth/status", s.mgmt.GetAuthStatus)
+	v8.PATCH("/oauth/session-device-os", s.mgmt.UpdateOAuthSessionDeviceOS)
+	v8.POST("/oauth/session-device-os", s.mgmt.UpdateOAuthSessionDeviceOS)
 	v8.DELETE("/oauth/session", s.mgmt.CancelAuthSession)
 
 	v8.GET("/plugins", s.mgmt.ListPlugins)
