@@ -100,7 +100,7 @@ func TestDetectClaudeCodeRequestUserAgentFieldsKeepNativeGuards(t *testing.T) {
 		missingMetadata, allowEntrypoint, wantConfirmed bool
 	}{
 		{name: "old patch", userAgent: "claude-cli/2.1.320 (external, cli, workload/cron)"},
-		{name: "unknown release line", userAgent: "claude-cli/2.2.0 (external, cli, workload/cron)"},
+		{name: "unknown release line", userAgent: "claude-cli/3.0.0 (external, cli, workload/cron)"},
 		{name: "unknown entrypoint", userAgent: "claude-cli/2.1.353 (external, other-client, workload/cron)"},
 		{name: "missing app", missingHeader: "X-App"},
 		{name: "missing beta", missingHeader: "Anthropic-Beta"},

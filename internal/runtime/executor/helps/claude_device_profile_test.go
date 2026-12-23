@@ -566,3 +566,48 @@ func TestExplicit351BaselinePreserves321CompatibilityFloor(t *testing.T) {
 		t.Fatalf("plausibleClaudeDeviceProfileBaseline(2.1.331, 2.1.351) = false, want true")
 	}
 }
+
+func TestMinorVersionBump22PreservesWindowsIdentity(t *testing.T) {
+	nativeHeaders := http.Header{
+		"User-Agent":                  {"claude-cli/2.2.0 (external, cli)"},
+		"X-App":                       {"cli"},
+		"Anthropic-Beta":              {"claude-code-20250219"},
+		"X-Stainless-Os":              {"Windows"},
+		"X-Stainless-Arch":            {"x64"},
+		"X-Stainless-Package-Version": {defaultClaudeFingerprintPackageVersion},
+		"X-Stainless-Runtime-Version": {defaultClaudeFingerprintRuntimeVersion},
+	}
+	nativePayload := []byte(`{"model":"claude-sonnet-5-6","messages":[{"role":"user","content":"hi"}],"metadata":{"user_id":"{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"\",\"session_id\":\"11111111-2222-4333-8444-555555555555\"}"}}`)
+	det := DetectClaudeCodeRequest(nativeHeaders, nativePayload, false, nil)
+	if !det.Confirmed {
+		t.Fatalf("DetectClaudeCodeRequest(2.2.0) confirmed = false, want true (det=%+v)", det)
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil)
+	ApplyClaudeLegacyDeviceHeaders(req, nativeHeaders, nil, det.Confirmed)
+	if got := req.Header.Get("X-Stainless-Os"); got != "Windows" {
+		t.Fatalf("X-Stainless-Os = %q, want Windows", got)
+	}
+	if got := req.Header.Get("X-Stainless-Arch"); got != "x64" {
+		t.Fatalf("X-Stainless-Arch = %q, want x64", got)
+	}
+	if got := req.Header.Get("User-Agent"); got != "claude-cli/2.2.0 (external, cli)" {
+		t.Fatalf("User-Agent = %q, want claude-cli/2.2.0 (external, cli)", got)
+	}
+}
+
+func TestApplyClaudeLegacyDeviceHeadersUnconfirmedPreservesValidWindowsOS(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil)
+	incoming := http.Header{
+		"User-Agent":       {"claude-cli/999.0.0 (external, cli)"},
+		"X-Stainless-Os":   {"Windows"},
+		"X-Stainless-Arch": {"x64"},
+	}
+	ApplyClaudeLegacyDeviceHeaders(req, incoming, nil, false)
+	if got := req.Header.Get("X-Stainless-Os"); got != "Windows" {
+		t.Fatalf("unconfirmed X-Stainless-Os = %q, want Windows (must not rewrite to MacOS)", got)
+	}
+	if got := req.Header.Get("X-Stainless-Arch"); got != "x64" {
+		t.Fatalf("unconfirmed X-Stainless-Arch = %q, want x64 (must not rewrite to arm64)", got)
+	}
+}

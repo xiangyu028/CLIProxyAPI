@@ -2406,6 +2406,7 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	modelKey := canonicalModelKey(result.Model)
 
 	var authSnapshot *Auth
+	var observedResponseHeaders http.Header
 	cooldownStateChanged := false
 	scheduleUnauthorizedRefresh := false
 	recheckRefresh := false
@@ -2447,6 +2448,7 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 		}
 		now = time.Now()
 		responseHeaders := internallogging.GetResponseHeaders(ctx)
+		observedResponseHeaders = responseHeaders
 		var cooldownRecordsBefore []CooldownStateRecord
 		trackCooldownState := m.cooldownStore != nil
 		if trackCooldownState {
@@ -2533,9 +2535,14 @@ func (m *Manager) markResult(ctx context.Context, result Result) bool {
 	if !result.stateOnly {
 		m.hook.onResult(ctx, result, snapshot)
 	}
-	m.publishErrorEvent(result, authSnapshot)
-	if snapshot == nil {
-		m.updateSessionAffinity(result)
+	if !result.skipSharedAccountSync {
+		m.publishErrorEvent(result, authSnapshot)
+		if snapshot == nil {
+			m.updateSessionAffinity(result)
+		}
+		if authSnapshot != nil {
+			m.syncSharedAccountResult(ctx, authSnapshot, result, observedResponseHeaders)
+		}
 	}
 	return appliedVerification
 }

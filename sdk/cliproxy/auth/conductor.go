@@ -118,6 +118,9 @@ type Result struct {
 	// success reconciliation) without counting a second upstream execution or
 	// emitting a duplicate OnResult hook.
 	stateOnly bool
+	// skipSharedAccountSync guards sibling-credential quota synchronization
+	// against re-entering itself.
+	skipSharedAccountSync bool
 	// startedAt records when the upstream attempt started so Windows Modern
 	// Standby readiness only counts remote requests initiated after standby entry.
 	startedAt time.Time
