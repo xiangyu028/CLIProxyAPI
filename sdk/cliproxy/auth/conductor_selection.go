@@ -148,6 +148,8 @@ type authSelectionEligibility struct {
 	disallowFreeAuth          bool
 	requireImageGeneration    bool
 	globalImageGenDisabledAll bool
+	clientDeviceOS            string
+	hasRequestContext         bool
 }
 
 func withRequiredAuthKind(ctx context.Context, requiredKind string) context.Context {
@@ -201,11 +203,14 @@ func (m *Manager) HasImageGenerationEnabledOverride() bool {
 }
 
 func authSelectionEligibilityForRequest(ctx context.Context, opts cliproxyexecutor.Options) authSelectionEligibility {
+	clientDeviceOS, hasRequestContext := clientDeviceOSFromRequest(ctx, opts)
 	eligibility := authSelectionEligibility{
 		decisions:                 opts.SourceFormat == translator.FormatOpenAIDecisions,
 		disallowFreeAuth:          disallowFreeAuthFromMetadata(opts.Metadata),
 		requireImageGeneration:    requireImageGenerationFromMetadata(opts.Metadata),
 		globalImageGenDisabledAll: globalDisableImageGenerationAllFromMetadata(opts.Metadata),
+		clientDeviceOS:            clientDeviceOS,
+		hasRequestContext:         hasRequestContext,
 	}
 	if ctx != nil {
 		eligibility.requiredKind, _ = ctx.Value(requiredAuthKindContextKey{}).(string)
@@ -238,6 +243,9 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 		return false
 	}
 	if e.disallowsForImageGeneration(auth) {
+		return false
+	}
+	if !authDeviceOSMatches(auth, e.clientDeviceOS, e.hasRequestContext) {
 		return false
 	}
 	return auth.allowsModelProtocol(model, e.decisions)
