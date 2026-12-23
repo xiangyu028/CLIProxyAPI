@@ -112,9 +112,32 @@ func bindOAuthSessionTarget(c *gin.Context, state string, respPayload gin.H) (oa
 	return sessionTarget, true
 }
 
+const oauthSessionDeviceOSContextKey = "oauth_session_device_os"
+
+func oauthSessionDeviceOSFromContext(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	if raw, ok := c.Get(oauthSessionDeviceOSContextKey); ok {
+		if s, okStr := raw.(string); okStr && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	if v := strings.TrimSpace(c.Query("device_os")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(c.Query("device-os"))
+}
+
 func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	ctx := context.Background()
 	ctx = PopulateAuthContext(ctx, c)
+
+	deviceOS, errDeviceOS := claude.NormalizeDeviceOSValue(oauthSessionDeviceOSFromContext(c))
+	if errDeviceOS != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": errDeviceOS.Error()})
+		return
+	}
 
 	fmt.Println("Initializing Claude authentication...")
 
@@ -149,6 +172,9 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 
 	RegisterOAuthSessionWithProxy(state, "anthropic", sessionProxyURL)
 	respPayload := gin.H{"status": "ok", "url": authURL, "state": state}
+	if deviceOS != "" {
+		respPayload[coreauth.AttributeDeviceOS] = deviceOS
+	}
 	bindOAuthSessionTarget(c, state, respPayload)
 
 	isWebUI := isWebUIRequest(c)
@@ -254,7 +280,10 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		if len(tokenStorage.DeviceIDs) > 0 {
 			metadata[claude.ClaudeDeviceIDsMetadataKey] = append([]string(nil), tokenStorage.DeviceIDs...)
 		}
-		fileName := claude.CredentialFileName(tokenStorage.Email, tokenStorage.OrganizationUUID, tokenStorage.AccountUUID)
+		if deviceOS != "" {
+			metadata[coreauth.AttributeDeviceOS] = deviceOS
+		}
+		fileName := claude.CredentialFileNameForDeviceOS(tokenStorage.Email, tokenStorage.OrganizationUUID, tokenStorage.AccountUUID, deviceOS)
 		record := &coreauth.Auth{
 			ID:       fileName,
 			Provider: "claude",

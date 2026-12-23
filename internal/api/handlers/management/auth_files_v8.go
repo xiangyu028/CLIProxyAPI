@@ -143,6 +143,7 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 	provider := strings.TrimSpace(c.Query("provider"))
 	targetName := firstNonEmpty(strings.TrimSpace(c.Query("name")), strings.TrimSpace(c.Query("target_auth_id")), strings.TrimSpace(c.Query("auth_id")))
 	targetAuthIndex := strings.TrimSpace(c.Query("auth_index"))
+	deviceOS := firstNonEmpty(strings.TrimSpace(c.Query("device_os")), strings.TrimSpace(c.Query("device-os")))
 	verifyAfterLogin := strings.EqualFold(strings.TrimSpace(c.Query("verify")), "true") || strings.TrimSpace(c.Query("verify")) == "1"
 	verifyModel := strings.TrimSpace(c.Query("verify_model"))
 	if c.Request != nil && c.Request.Body != nil {
@@ -304,10 +305,23 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 				}
 			}
 
+			for _, key := range []string{"device_os", "device-os"} {
+				if rawVal, exists := bodyMap[key]; exists && rawVal != nil {
+					strVal, ok := rawVal.(string)
+					if !ok {
+						c.JSON(http.StatusBadRequest, gin.H{"error": "invalid " + key})
+						return
+					}
+					if trimmed := strings.TrimSpace(strVal); trimmed != "" && deviceOS == "" {
+						deviceOS = trimmed
+					}
+				}
+			}
+
 			extraMeta := make(map[string]any)
 			for k, v := range bodyMap {
 				switch k {
-				case "provider", "proxy_url", "proxy-url", "is_webui", "name", "target_auth_id", "auth_id", "auth_index", "verify", "verify_model":
+				case "provider", "proxy_url", "proxy-url", "is_webui", "name", "target_auth_id", "auth_id", "auth_index", "verify", "verify_model", "device_os", "device-os":
 					continue
 				default:
 					extraMeta[k] = v
@@ -317,6 +331,9 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 				c.Set(oauthSessionMetadataContextKey, extraMeta)
 			}
 		}
+	}
+	if deviceOS != "" {
+		c.Set(oauthSessionDeviceOSContextKey, deviceOS)
 	}
 
 	reqDomain := firstNonEmpty(strings.TrimSpace(c.Query("domain")), strings.TrimSpace(c.Query("channel")), oauthSessionDomainFromContext(c))

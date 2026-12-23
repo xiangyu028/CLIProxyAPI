@@ -13,23 +13,91 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
+// NormalizeDeviceOSValue canonicalizes a comma-separated device_os specification
+// (e.g. "macos", "Windows", "MacOS,default"). Empty input returns "", nil.
+func NormalizeDeviceOSValue(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		token := strings.ToLower(strings.TrimSpace(part))
+		if token == "" {
+			continue
+		}
+		var canonical string
+		switch token {
+		case "macos", "darwin", "osx", "mac", "mac os", "mac os x":
+			canonical = "MacOS"
+		case "windows", "win32", "win64", "win":
+			canonical = "Windows"
+		case "linux":
+			canonical = "Linux"
+		case "default", "*", "any":
+			canonical = "default"
+		default:
+			return "", fmt.Errorf("unsupported device_os token %q (supported: MacOS, Windows, Linux, default)", part)
+		}
+		if _, dup := seen[canonical]; dup {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		out = append(out, canonical)
+	}
+	if len(out) == 0 {
+		return "", nil
+	}
+	return strings.Join(out, ","), nil
+}
+
+// DeviceOSFileSlug returns the primary lowercase filename slug for a normalized
+// device_os value (e.g. "MacOS,default" -> "macos").
+func DeviceOSFileSlug(deviceOS string) string {
+	for _, part := range strings.Split(deviceOS, ",") {
+		switch strings.ToLower(strings.TrimSpace(part)) {
+		case "macos", "darwin", "osx", "mac", "mac os", "mac os x":
+			return "macos"
+		case "windows", "win32", "win64", "win":
+			return "windows"
+		case "linux":
+			return "linux"
+		}
+	}
+	return ""
+}
+
 // CredentialFileName returns the filename used to persist Claude OAuth credentials.
 // The organization hash is preferred to keep organizations with the same email
 // distinct. The account hash is used when no organization is available, and the
 // legacy email-based format remains the fallback.
 func CredentialFileName(email, organizationUUID, accountUUID string) string {
+	return CredentialFileNameForDeviceOS(email, organizationUUID, accountUUID, "")
+}
+
+// CredentialFileNameForDeviceOS returns the filename used to persist a Claude
+// OAuth credential, scoping the filename by device OS slug when deviceOS is set
+// so multiple device logins for the same Anthropic account coexist safely.
+func CredentialFileNameForDeviceOS(email, organizationUUID, accountUUID, deviceOS string) string {
 	email = strings.TrimSpace(email)
+	slug := DeviceOSFileSlug(deviceOS)
+	prefix := "claude"
+	if slug != "" {
+		prefix = "claude-" + slug
+	}
 	identity := strings.TrimSpace(organizationUUID)
 	if identity == "" {
 		identity = strings.TrimSpace(accountUUID)
 	}
 	if identity == "" {
-		return fmt.Sprintf("claude-%s.json", email)
+		return fmt.Sprintf("%s-%s.json", prefix, email)
 	}
 
 	digest := sha256.Sum256([]byte(identity))
 	identityHash := hex.EncodeToString(digest[:])[:8]
-	return fmt.Sprintf("claude-%s-%s.json", identityHash, email)
+	return fmt.Sprintf("%s-%s-%s.json", prefix, identityHash, email)
 }
 
 // FindMatchingLegacyCredential locates a prior filename for the same Claude
@@ -38,6 +106,11 @@ func CredentialFileName(email, organizationUUID, accountUUID string) string {
 // login did not return organization identity.
 func FindMatchingLegacyCredential(ctx context.Context, store coreauth.Store, target *coreauth.Auth) (*coreauth.Auth, error) {
 	if store == nil || !isHashedCredentialTarget(target) {
+		return nil, nil
+	}
+	// Device-pinned credentials intentionally coexist alongside other device
+	// tokens for the same Anthropic account and must never migrate/delete them.
+	if metadataString(target.Metadata, coreauth.AttributeDeviceOS) != "" {
 		return nil, nil
 	}
 

@@ -821,6 +821,11 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 				entry["rate_limit_tier"] = rateLimitTier
 			}
 		}
+		if deviceOS := strings.TrimSpace(claude.ReadMetadataString(&auth.Metadata, coreauth.AttributeDeviceOS)); deviceOS != "" {
+			entry[coreauth.AttributeDeviceOS] = deviceOS
+		} else if deviceOS := strings.TrimSpace(authAttribute(auth, coreauth.AttributeDeviceOS)); deviceOS != "" {
+			entry[coreauth.AttributeDeviceOS] = deviceOS
+		}
 		nowUTC := time.Now().UTC()
 		if exp, okExp := auth.AccessTokenExpirationTime(); okExp && !exp.IsZero() && exp.Unix() > 0 {
 			entry["access_token_expires_at"] = exp.UTC().Format(time.RFC3339)
